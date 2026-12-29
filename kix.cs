@@ -1,10 +1,14 @@
 #pragma warning disable CA1034 // Nested types should not be visible
 
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Specialized;
+using ki.net_mail;
 using Newtonsoft.Json;
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Configuration;
+using System.Data.Common;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -59,7 +63,6 @@ namespace kix
     public const string HYPHEN = "-";
     public const string INVERTED_EXCLAMATION_MARK = "\u00A1"; // ¡
     public const string LEFT_POINTING_DOUBLE_ANGLE_QUOTATION_MARK = "\u00AB"; //«
-    public const short MAX_RFC_2822_ET_SEQ_EMAIL_LINE_LENGTH = 998;
     public const string NEW_LINE = "\n";
     public const string NO_BREAK_SPACE = "\u00A0";
     public const string OPEN_PARENTHESIS = "(";
@@ -378,13 +381,21 @@ namespace kix
 
       void ManageClaimsInfo()
         {
-        var claims = claimsIdentity.Claims;
-        var claimsOfInterest = claims?.Where(claim => claim.Type.NotIn(ClaimTypes.Name));
-        var numClaimsOfInterest = (claimsOfInterest?.Count() ?? 0);
-        notification_message.AppendLine($"[CLAIMS (has {numClaimsOfInterest} item(s) of interest)]");
-        foreach (var claim in claimsOfInterest)
+        if (claimsIdentity is null)
           {
-          notification_message.AppendLine($"{claim.OriginalIssuer}>{claim.Issuer}>{claim.Type}: `{claim.Value}`");
+          notification_message.AppendLine($"[NO CLAIMSIDENTITY PROVIDED FOR THIS ESCALATION]");
+          }
+        else
+          {
+          var claims = claimsIdentity.Claims;
+          var claimsOfInterest = claims?.Where(claim => claim.Type.NotIn(ClaimTypes.Name));
+          var numClaimsOfInterest = (claimsOfInterest?.Count() ?? 0);
+          notification_message.AppendLine($"[CLAIMS (has {numClaimsOfInterest} item(s) of interest)]");
+          foreach (var claim in claimsOfInterest)
+            {
+            notification_message.AppendLine($"{claim.OriginalIssuer}>{claim.Issuer}>{claim.Type}: `{claim.Value}`");
+            }
+          notification_message.AppendLine();
           }
         notification_message.AppendLine();
         }
@@ -946,6 +957,15 @@ namespace kix
       return (int)Enum.Parse(enumType:typeof(safe_hint_type), value:s);
       }
 
+    static public int PositivelyNormalizedModulusOf
+      (
+      int dividend,
+      int modulus
+      )
+      {
+      return ((dividend % modulus) + modulus) % modulus;
+      }
+
     static public void RunCommandIteratedOverArguments
       (
       string command,
@@ -961,23 +981,27 @@ namespace kix
       //
       if (arguments.Count > 0)
         {
-        for (var i = new int_nonnegative(); i.val < arguments.Count; i.val++)
+        foreach (var argument in arguments)
           {
-          var process_start_info = new ProcessStartInfo(command,(arguments[i.val] as string));
+          var argumentString = (string)argument;
+          var process_start_info = new ProcessStartInfo(command,argumentString);
           process_start_info.RedirectStandardOutput = true;
           process_start_info.RedirectStandardError = true;
           process_start_info.UseShellExecute = false;
           process_start_info.WorkingDirectory = working_directory;
           Process work = Process.Start(process_start_info);
           work.WaitForExit();
-          work.Refresh();
-          stderr = stderr + work.StandardError.ReadToEnd() + k.NEW_LINE;
-          stdout = stdout + work.StandardOutput.ReadToEnd() + k.NEW_LINE;
+          stderr += $"{work.StandardError.ReadToEnd()}{k.NEW_LINE}";
+          stdout += $"{work.StandardOutput.ReadToEnd()}{k.NEW_LINE}";
           }
         }
       }
 
-    static public void RunCommandOnce
+    /// <remarks>
+    /// *NOTE* that if the command emits to stdout or stderr, it could fail.  For instance, for a "wget" command, you must use
+    /// "--output-document" and "--output-file".
+    /// </remarks>
+    static public void RunSilentCommandOnce
       (
       string command,
       string working_directory,
@@ -993,7 +1017,6 @@ namespace kix
         {
         work.WaitForExit();
         }
-      work.Refresh();
       }
 
     static public string Safe
@@ -1173,6 +1196,55 @@ namespace kix
       return scratch_string;
       }
 
+    static public void SaveOffsiteForReplay
+      (
+      string username,
+      string action,
+      string kind
+      )
+      {
+      var blobContainerName = ConfigurationManager.AppSettings["replay_container_name"];
+      var connectionString = ConfigurationManager.ConnectionStrings["replay_storage"].ConnectionString;
+      var dbConnectionStringBuilder = new DbConnectionStringBuilder()
+        {
+        ConnectionString = connectionString
+        };
+      var now = DateTime.Now;
+      var fileName = $"{now:yyyy-MM-dd}.{kind}";
+      var contents = $"/*{now:yyyyMMddHHmmssfffffff} {username}*/ {action}{Environment.NewLine}";
+      //
+      var protocol = dbConnectionStringBuilder["DefaultEndpointsProtocol"].ToString();
+      if (protocol == "file")
+        {
+        SimulateLocally();
+        }
+      else
+        {
+        AppendToAzureBlob();
+        }
+
+      void SimulateLocally()
+        {
+        var path = Path.Combine(dbConnectionStringBuilder["Root"].ToString(),blobContainerName, fileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.AppendAllText(path,contents,Encoding.UTF8);
+        }
+
+      void AppendToAzureBlob()
+        {
+        var containerClient = new BlobContainerClient
+          (
+          connectionString: connectionString,
+          blobContainerName: blobContainerName
+          );
+        var appendBlobClient = containerClient.GetAppendBlobClient(fileName);
+        appendBlobClient.CreateIfNotExists();
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(contents));
+        appendBlobClient.AppendBlock(stream);
+        }
+
+      }
+
     static public void SendControlAsAttachmentToEmailMessage
       (
       object c,
@@ -1271,16 +1343,15 @@ namespace kix
       be_smtp_mail_send_reliable = true;
       }
 
+    static public string SingleLineRenditionOfText(string s)
+      {
+      var s1 = s.Replace("\n","\\n");
+      return s1.Replace("\r\\n","\\n");
+      }
+
     static public void SmtpMailSend(MailMessage mail_message)
       {
-      if (mail_message.To.ToString().Length >= MAX_RFC_2822_ET_SEQ_EMAIL_LINE_LENGTH)
-        {
-        for (var i = new k.subtype<int>(0,mail_message.To.Count); i.val < i.LAST; i.val++)
-          {
-          mail_message.Bcc.Add(mail_message.To[i.val]);
-          }
-        mail_message.To.Clear();
-        }
+      mail_message.ManageRecipients();
       if (mail_message.To.ToString().Length + mail_message.CC.ToString().Length + mail_message.Bcc.ToString().Length > 0)
         {
         //
@@ -1296,7 +1367,8 @@ namespace kix
             content:Unix2Dos // To be RFC-compliant, bare linefeeds may not occur anywhere in an email message.
               (
               //
-              // An alternative view whose transfer encoding is set to 7bit should contain no more than 72 characters before each line break -- and MUST NOT contain more than 998 (MAX_RFC_2822_ET_SEQ_EMAIL_LINE_LENGTH) characters before each
+              // An alternative view whose transfer encoding is set to 7bit should contain no more than 72 characters before each
+              // line break -- and MUST NOT contain more than 998 (MAX_RFC_2822_ET_SEQ_EMAIL_LINE_LENGTH) characters before each
               // line break.
               //
               //         1         2         3         4         5         6         7
