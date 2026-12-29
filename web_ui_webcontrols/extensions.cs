@@ -1,10 +1,10 @@
-﻿using kix;
+using kix;
 using System.Collections.Generic;
 using System.Data;
 using System.Web.UI.WebControls;
 
 namespace ki.web_ui_webcontrols
-{
+  {
   static public class extensions
     {
 
@@ -78,6 +78,16 @@ namespace ki.web_ui_webcontrols
       return listItemCollection;
       }
 
+    static public Repeater Bind
+      (
+      this Repeater repeater,
+      object dataSource
+      )
+      {
+      repeater.SetDataSource(dataSource).DataBind();
+      return repeater;
+      }
+
     static public BaseDataList SetDataSource
       (
       this BaseDataList baseDataList,
@@ -96,6 +106,16 @@ namespace ki.web_ui_webcontrols
       {
       baseDataBoundControl.DataSource = dataSource;
       return baseDataBoundControl;
+      }
+
+    static public Repeater SetDataSource
+      (
+      this Repeater repeater,
+      object dataSource
+      )
+      {
+      repeater.DataSource = dataSource;
+      return repeater;
       }
 
     public class ListItemAttributeNameToDataTableColumnNameMap : Dictionary<string,string> { }

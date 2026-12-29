@@ -51,6 +51,7 @@ namespace ki.web_ui
         var cssVirtualPath = k.EMPTY;
         var cssId = k.EMPTY;
         var beRegistrationNeeded = false;
+        var beAsyncPostBack = (ScriptManager.GetCurrent(page) is not null) && ScriptManager.GetCurrent(page).IsInAsyncPostBack;
         var hostAppRelativeVirtualPath = (host as TemplateControl).AppRelativeVirtualPath;
         if (hostAppRelativeVirtualPath.Length > 0)
           {
@@ -65,14 +66,38 @@ namespace ki.web_ui
           }
         if (beRegistrationNeeded)
           {
-          var htmlLink = new HtmlLink
+          var href = page.ResolveUrl(cssVirtualPath);
+          if (beAsyncPostBack)
             {
-            Href = page.ResolveUrl(cssVirtualPath),
-            ID = cssId
-            };
-          htmlLink.Attributes["rel"] = "stylesheet";
-          htmlLink.Attributes["type"] = "text/css";
-          page.Header.Controls.Add(htmlLink);
+            ScriptManager.RegisterStartupScript
+              (
+              control:page,
+              type:page.GetType(),
+              key:$"{cssId}__inject",
+              script:
+                "if(!document.getElementById('" + cssId + "'))"
+                + "{"
+                +   "var l=document.createElement('link');"
+                +   "l.id='" + cssId + "';"
+                +   "l.rel='stylesheet';"
+                +   "l.type='text/css';"
+                +   "l.href='" + href + "';"
+                +   "document.getElementsByTagName('head')[0].appendChild(l);"
+                + "}",
+              addScriptTags:true
+              );
+            }
+          else
+            {
+            var htmlLink = new HtmlLink
+              {
+              Href = href,
+              ID = cssId
+              };
+            htmlLink.Attributes["rel"] = "stylesheet";
+            htmlLink.Attributes["type"] = "text/css";
+            page.Header.Controls.Add(htmlLink);
+            }
           }
         }
       }
