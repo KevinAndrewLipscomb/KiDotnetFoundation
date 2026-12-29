@@ -58,7 +58,6 @@
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
   <ItemGroup Label="Compile">
-    <Compile Include="ajax_control_toolkit\extensions.cs" />
     <Compile Include="Gpw.cs" />
     <Compile Include="kix.subtype.decimal_nonnegative.cs">
       <DependentUpon>kix.subtype.cs</DependentUpon>
